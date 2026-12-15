@@ -823,12 +823,27 @@ $("sugg").innerHTML=sugg.map(x=>`<button type="button" data-q="${esc(x)}">${esc(
 $("sugg").addEventListener("click",e=>{const b=e.target.closest("button");if(b)ask(window.nmLang&&nmLang()!=="en"&&!sample?b.dataset.q:b.textContent,b.textContent);});
 let botT=0;const botState=(c,t)=>{const r=$("robo");if(r)r.className="robo"+(c?" "+c:"");if(t&&$("hbub"))$("hbub").textContent=t;};
 const TTS=window.speechSynthesis;let soundOn=true,voice=null;
+/* Voice choice: score every installed voice and use the clearest, warmest one for the language.
+   Neural ("Natural"/"Online") voices first, then Apple Premium/Enhanced, then Google; novelty and
+   legacy robotic voices last. vlist keeps the rest in order, as fallbacks if a voice fails. */
+let vlist=[];
+const VBAD=/\b(eSpeak|Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Deranged|Fred|Good News|Hysterical|Jester|Junior|Kathy|Organ|Ralph|Superstar|Trinoids|Whisper|Wobble|Zarvox|Grandma|Grandpa|Eddy|Flo|Reed|Rocko|Sandy|Shelley)\b/i;
+const VOLD=/\b(David|Zira|Mark|Hazel|George|Susan|Ravi|Heera|Hemant|Kalpana|Naayf|Hoda|Uzma)\b(?!.*(Natural|Online))/i;
+const VWARM={en:/Neerja|Jenny|Aria|\bAva\b|Emma|Sonia|Libby|Natasha|Clara|Google UK English Female|Google US English|Samantha|Serena|Karen|Moira|Tessa|Veena/i,
+  ar:/Zariyah|Salma|Laila|Mouna|Amany|Fatima|Reem|Sana/i,ur:/Uzma|Gul/i,hi:/Swara|Lekha|Kalpana/i,tr:/Emel|Seda|Yelda/i,
+  fr:/Denise|Vivienne|Eloise|Amelie|Audrey|Marie|Google fran/i,es:/Elvira|Dalia|Ximena|Monica|Paulina|Marisol|Google espa/i,
+  de:/Katja|Amala|Seraphina|Anna|Petra|Google Deutsch/i,ru:/Svetlana|Milena|Dariya|Katya|Google рус/i,zh:/Xiaoxiao|Xiaoyi|Tingting|Lili|Google 普通话/i};
+const VLOC={en:{"en-IN":12,"en-GB":10,"en-US":9,"en-AU":6}};
+const vScore=(v,lg,loc)=>{const n=v.name,l=v.lang.replace("_","-");let s=0;
+  if(/Natural|Neural/i.test(n))s+=100;else if(/Online/i.test(n))s+=90;
+  if(/Premium/i.test(n))s+=85;else if(/Enhanced|Siri/i.test(n))s+=75;
+  if(/^Google/i.test(n))s+=55;if(v.localService===false)s+=8;
+  if(VWARM[lg]&&VWARM[lg].test(n))s+=25;if(VOLD.test(n))s-=20;if(VBAD.test(n))s-=300;
+  s+=(VLOC[lg]&&VLOC[lg][l])||(loc&&l.toLowerCase()===loc.toLowerCase()?12:0);return s;};
 const pickVoice=()=>{if(!TTS)return;const lg=(window.nmLang?nmLang():"en");const all=TTS.getVoices();
-  if(lg!=="en"){const loc=window.nmLocale?nmLocale():lg;const vs=all.filter(v=>v.lang.toLowerCase().replace("_","-").startsWith(lg));
-    const NV={ar:/Zariyah|Hamed|Salma|Shakir|Naayf|Hoda|Maged|Tarik|Laila|Majed/i,ur:/Uzma|Asad|Gul|Salman/i,hi:/Swara|Madhur|Kalpana|Hemant|Lekha/i}[lg];
-    voice=vs.find(v=>/Natural|Online/i.test(v.name)&&v.lang.replace("_","-")===loc)||vs.find(v=>/Natural|Online/i.test(v.name))||(NV&&vs.find(v=>NV.test(v.name)))||vs.find(v=>/Google/i.test(v.name))||vs.find(v=>v.lang.replace("_","-")===loc)||vs[0]||null;return;}
-  const vs=all.filter(v=>/^en/i.test(v.lang));if(!vs.length){voice=null;return;}const t=(re,lang)=>vs.find(v=>re.test(v.name)&&(!lang||lang.test(v.lang)));
-voice=t(/Natural/i,/en-IN/i)||t(/Prabhat|Neerja/i)||t(/Natural/i,/en-GB/i)||t(/Natural/i,/en-US/i)||t(/Google UK English Male/i)||t(/Google UK English/i)||t(/Google US English/i)||t(/Rishi|Veena|Heera|Ravi/i)||t(/./,/en-IN/i)||t(/Daniel|Samantha|Karen|Moira/i)||t(/./,/en-GB/i)||vs[0];};
+  const loc=lg==="en"?"en-GB":(window.nmLocale?nmLocale():lg);
+  vlist=all.filter(v=>v.lang.toLowerCase().replace("_","-").startsWith(lg)).map(v=>[vScore(v,lg,loc),v]).sort((x,y)=>y[0]-x[0]).map(x=>x[1]);
+  voice=vlist[0]||null;};
 window.nmOnLang=()=>{pickVoice();if(typeof stopSpeak==="function")stopSpeak();};
 if(TTS){pickVoice();TTS.onvoiceschanged=pickVoice;}
 {const pv=window.nmOnLang;window.nmOnLang=l=>{if(pv)pv(l);for(const t of document.querySelectorAll("#dnut"))t.textContent=l==="en"||!window.nmL?"issued":nmL("Issued");};}
@@ -848,19 +863,22 @@ const done=()=>{$("stopv").hidden=true;clearTimeout(botT);botState("","Anything 
 const speak=txt=>{clearTimeout(botT);botState("talk","Here's what I found.");
   const lg=window.nmLang?nmLang():"en";if(window.nmL)txt=nmL(txt);
   if(!soundOn||!TTS||(lg!=="en"&&!voice)){botT=setTimeout(done,Math.min(9000,1800+txt.length*28));return;}
-  TTS.cancel();const my=++speakId;
+  TTS.cancel();if(TTS.paused)TTS.resume();if(!voice)pickVoice();const my=++speakId;
   let full;if(lg==="en")full=sayPhones(txt).replace(/\bMT\b/g,"metric tonnes").replace(/~/g,"about ").replace(/\s*\(([^)]*)\)/g,", $1,").replace(/\s*[–—]\s*/g,", ").replace(/,\s*,/g,",").replace(/,\s*([.!?])/g,"$1");
   else full=sayLocal(lg,txt.replace(/(\+?\d[\d\s-]{8,}\d)/g,m=>m.replace(/[\s-]+/g,"").split("").join(" ")).replace(/\s*[–—]\s*/g,", "));
-  const openers=["Sure.","Good question.","Okay, so.","Right."];
+  const openers=["Sure.","Happy to help.","Great question."];
   const chunks=[];if(lg==="en"&&full.length>40&&!/^(yes|no|sure|okay|of course|welcome|hello|hi)\b/i.test(full))chunks.push({t:openers[Math.floor(Math.random()*openers.length)],p:380});
   const parts=lg==="en"?full.split(/(?<=[.!?])\s+(?=[A-Z0-9"])/):full.split(/(?<=[.!?;؟])\s+|(?<=[。！？।۔])\s*/);
   parts.map(x=>x.trim()).filter(Boolean).forEach(sen=>chunks.push({t:sen,p:650}));
   let i=0;const next=()=>{if(my!==speakId)return;if(i>=chunks.length){done();return;}const c=chunks[i++];
-    const u=new SpeechSynthesisUtterance(c.t);if(voice){u.voice=voice;u.lang=voice.lang;}else u.lang="en-GB";
-    u.rate=.8;u.pitch=1;
+    const u=new SpeechSynthesisUtterance(c.t);if(voice){u.voice=voice;u.lang=voice.lang;}else u.lang=lg==="en"?"en-GB":(window.nmLocale?nmLocale():lg);
+    /* calm, clear pace: neural voices already speak deliberately, others a touch slower and warmer */
+    const hq=voice&&/Natural|Neural|Online|Premium|Enhanced/i.test(voice.name);u.rate=hq?.9:.85;u.pitch=hq?1:1.04;u.volume=1;
     u.onstart=()=>{$("stopv").hidden=false;botState("talk");};
-    u.onend=()=>{if(my===speakId)setTimeout(next,c.p);};u.onerror=()=>{if(my===speakId)done();};TTS.speak(u);};
-  next();botT=setTimeout(()=>{if(!TTS.speaking&&my===speakId)done();},full.length*230+chunks.length*500+6000);};
+    u.onend=()=>{if(my===speakId)setTimeout(next,c.p);};u.onerror=e=>{if(my!==speakId)return;
+      /* a voice that fails (e.g. an online voice offline): switch to the next best voice and repeat the sentence */
+      if(e&&e.error!=="interrupted"&&e.error!=="canceled"&&vlist.length>1&&!c.retry){vlist.shift();voice=vlist[0];c.retry=1;i--;setTimeout(next,120);}else done();};TTS.speak(u);};
+  setTimeout(next,80);botT=setTimeout(()=>{if(!TTS.speaking&&my===speakId)done();},full.length*230+chunks.length*500+6000);};
 $("snd").addEventListener("click",()=>{soundOn=!soundOn;const b=$("snd");b.setAttribute("aria-pressed",soundOn);b.title=soundOn?"Sound on":"Sound off";b.setAttribute("aria-label",soundOn?"Sound on: answers are read aloud":"Sound off");if(!soundOn){stopSpeak();done();}});
 $("stopv").addEventListener("click",()=>{stopSpeak();done();});
 const ask=async (q,shown)=>{
@@ -1003,20 +1021,22 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 })();
 </script>
 <script>
-/* Visitor counter (GoatCounter). Real counts only: nothing is shown until GC_CODE is set
-   and GoatCounter answers. Set GC_CODE to your site code, e.g. "naseeruddin". */
+/* Visitor counter. Real counts only, starting from zero: each visitor's browser is counted once
+   (remembered in localStorage nm_vc), and only on the public site, so previews and tests add nothing.
+   Counts are kept by the free Abacus counting service (abacus.jasoncameron.dev), no sign-up needed.
+   Nothing is shown if the service doesn't answer: never an invented number. */
 (function(){
-  var GC_CODE="";
-  if(!GC_CODE||!/^[a-z0-9-]+$/.test(GC_CODE))return;
-  var base="https://"+GC_CODE+".goatcounter.com";
-  var sc=document.createElement("script");sc.async=true;sc.src="https://gc.zgo.at/count.js";sc.setAttribute("data-goatcounter",base+"/count");document.head.appendChild(sc);
+  var API="https://abacus.jasoncameron.dev",NS="mnaseeruddin0822.github.io",KEY="cv-visitors";
+  var LIVE=/(^|\.)mnaseeruddin0822\.github\.io$/i.test(location.hostname);
   var LBL={en:"Visitors",ar:"الزوار",ur:"وزیٹرز",hi:"आगंतुक",tr:"Ziyaretçi",fr:"Visiteurs",es:"Visitantes",de:"Besucher",ru:"Посетители",zh:"访客"};
-  var el=document.getElementById("vcount"),n=null;
+  var el=document.getElementById("vcount"),n=null,seen=false;
+  try{seen=localStorage.getItem("nm_vc")==="1";}catch(e){}
   function draw(){if(!el||n===null)return;var l=window.nmLang?window.nmLang():"en",loc=window.nmLocale?window.nmLocale():undefined,num;
     try{num=new Intl.NumberFormat(loc).format(n);}catch(e){num=String(n);}
     el.textContent=(LBL[l]||LBL.en)+": ";var b=document.createElement("bdi");b.textContent=num;el.appendChild(b);el.hidden=false;}
-  fetch(base+"/counter/TOTAL.json",{cache:"no-store"}).then(function(r){return r.ok?r.json():null;}).then(function(j){
-    if(!j||j.count==null)return;var v=parseInt(String(j.count).replace(/[^0-9]/g,""),10);if(isNaN(v))return;n=v;draw();}).catch(function(){});
+  var hit=LIVE&&!seen;
+  fetch(API+(hit?"/hit/":"/get/")+NS+"/"+KEY,{cache:"no-store"}).then(function(r){return r.ok?r.json():null;}).then(function(j){
+    if(!j||typeof j.value!=="number")return;n=j.value;if(hit){try{localStorage.setItem("nm_vc","1");}catch(e){}}draw();}).catch(function(){});
   var prev=window.nmOnLang;window.nmOnLang=function(l){if(prev)prev(l);draw();};
 })();
 </script>
